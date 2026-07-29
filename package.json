@@ -5,7 +5,7 @@
   "description": "Save, organize, and version your AI prompts. Every edit appends a new version instead of overwriting.",
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "prisma migrate deploy && next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
