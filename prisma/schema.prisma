@@ -1,0 +1,128 @@
+// PromptVault schema.
+//
+// The central design decision: a `Prompt` row holds NO editable content. It is
+// pure identity — timestamps, favorite flag, soft-delete marker, and a pointer
+// to its current version. Everything a user can change (title, body, model,
+// tags) lives on `PromptVersion`, which is immutable once written.
+//
+// This makes "never overwrite an edit" a structural property rather than a rule
+// the application code has to remember: there is nothing on `Prompt` to
+// overwrite in the first place.
+//
+// To move to Postgres: change `provider` below to "postgresql" and point
+// DATABASE_URL at your server. No model changes are required.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+/// A prompt's stable identity. Content lives in its versions.
+model Prompt {
+  id String @id @default(cuid())
+
+  /// Seam for future authentication. Single-user today, so everything is
+  /// owned by "local"; adding real auth means populating this column rather
+  /// than reshaping tables.
+  ownerId String @default("local")
+
+  /// Points at the newest version. Nullable only because SQLite needs the
+  /// Prompt row to exist before its first version can reference it — the
+  /// create transaction always sets this before committing.
+  currentVersionId String?         @unique
+  currentVersion   PromptVersion?  @relation("CurrentVersion", fields: [currentVersionId], references: [id], onDelete: SetNull)
+
+  versions PromptVersion[] @relation("PromptVersions")
+
+  isFavorite Boolean   @default(false)
+  /// Soft delete. Set = in trash, reversible. Null = live.
+  deletedAt  DateTime?
+
+  createdAt DateTime @default(now())
+  /// Bumped on every new version, so "recently edited" sorting is a single
+  /// indexed column read instead of a subquery over versions.
+  updatedAt DateTime @updatedAt
+
+  @@index([ownerId, deletedAt, updatedAt])
+  @@index([deletedAt, isFavorite])
+}
+
+/// An immutable snapshot of a prompt's content. Never updated, never deleted
+/// (except by cascade when the parent prompt is permanently deleted).
+model PromptVersion {
+  id       String @id @default(cuid())
+  promptId String
+  prompt   Prompt @relation("PromptVersions", fields: [promptId], references: [id], onDelete: Cascade)
+
+  /// 1-based, contiguous, and unique per prompt. The unique constraint is
+  /// load-bearing: two concurrent edits racing for the same number fail loudly
+  /// instead of silently producing a duplicate or losing one edit.
+  versionNumber Int
+
+  title String
+  body  String
+  /// Free-form so unlisted models still work; src/lib/models.ts supplies
+  /// display labels and badge colors for the ones we know about.
+  model String
+
+  /// Optional "what changed" message supplied by the user on save.
+  note String?
+
+  /// Denormalized lowercased `title + body + model + tag names`, written by
+  /// buildSearchText() in src/lib/search.ts. SQLite's Prisma connector has no
+  /// `mode: "insensitive"`, so searching one pre-lowercased indexed column is
+  /// both deterministic across providers and cheaper than OR-ing LIKEs across
+  /// several columns and a join.
+  searchText String
+
+  /// Set when this version was produced by restoring an older one, so the
+  /// timeline can show "restored from v3" and the restore is itself auditable.
+  restoredFromVersionId String?
+  restoredFrom          PromptVersion?  @relation("RestoreSource", fields: [restoredFromVersionId], references: [id], onDelete: SetNull)
+  restoredInto          PromptVersion[] @relation("RestoreSource")
+
+  tags PromptVersionTag[]
+
+  createdAt DateTime @default(now())
+
+  /// Back-relation for Prompt.currentVersion. A version is "current" for at
+  /// most one prompt.
+  currentOf Prompt? @relation("CurrentVersion")
+
+  @@unique([promptId, versionNumber])
+  @@index([promptId, versionNumber(sort: Desc)])
+  @@index([searchText])
+  @@index([model])
+}
+
+/// Global tag vocabulary, deduplicated by slug so "Video", "video", and
+/// " VIDEO " all resolve to one row.
+model Tag {
+  id   String @id @default(cuid())
+  /// Display form, as first typed by the user.
+  name String
+  /// Normalized lookup key. Uniqueness lives here, not on `name`.
+  slug String @unique
+
+  versions PromptVersionTag[]
+
+  createdAt DateTime @default(now())
+}
+
+/// Tags attach to a VERSION, not to a prompt. That is deliberate: retagging is
+/// a real edit, so it produces a new version and shows up in diffs. Filtering
+/// by tag still works — queries join through Prompt.currentVersionId.
+model PromptVersionTag {
+  versionId String
+  version   PromptVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+
+  tagId String
+  tag   Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([versionId, tagId])
+  @@index([tagId])
+}
