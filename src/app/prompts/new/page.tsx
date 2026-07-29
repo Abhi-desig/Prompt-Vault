@@ -3,6 +3,7 @@ import { PromptEditor } from "@/components/PromptEditor";
 import { cn, surface } from "@/components/ui";
 import { listTags } from "@/lib/prompts";
 
+export const dynamic = "force-dynamic";
 export const metadata = { title: "New prompt · PromptVault" };
 
 export default async function NewPromptPage() {
