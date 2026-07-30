@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { Analytics } from "@vercel/analytics/next";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -55,6 +56,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <footer className="mx-auto max-w-6xl px-4 pb-10 text-xs text-neutral-400 dark:text-neutral-600">
           Every edit is saved as a new version. Nothing is overwritten.
         </footer>
+        <Analytics />
       </body>
     </html>
   );
